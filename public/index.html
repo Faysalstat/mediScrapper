@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Medicine Catalog — Data Check</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+  h2 { font-size: 1.1rem; margin: 2rem 0 0.5rem; border-bottom: 1px solid #e5e5e5; padding-bottom: 0.3rem; }
+  p.hint { color: #666; margin-top: 0; font-size: 0.9rem; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+  .card { border: 1px solid #e5e5e5; border-radius: 8px; padding: 0.8rem 1rem; }
+  .card .value { font-size: 1.6rem; font-weight: 600; }
+  .card .label { font-size: 0.8rem; color: #666; }
+  .card.warn { border-color: #d97706; background: rgba(217,119,6,0.08); }
+  .card.ok { border-color: #16a34a; }
+
+  form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; }
+  input { flex: 1 1 160px; padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.95rem; }
+  button { padding: 0.5rem 1.2rem; border: none; border-radius: 4px; background: #2563eb; color: white; font-size: 0.95rem; cursor: pointer; }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #6b7280; }
+  button.secondary:hover { background: #4b5563; }
+
+  #status { margin: 0.5rem 0; color: #666; font-size: 0.9rem; }
+  table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+  th, td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid #e5e5e5; font-size: 0.85rem; vertical-align: top; }
+  th { background: #f5f5f5; position: sticky; top: 0; }
+  .muted { color: #999; }
+  .price { white-space: nowrap; }
+  a { color: #2563eb; }
+  .status-completed { color: #16a34a; }
+  .status-completed_with_alert { color: #d97706; }
+  .status-running { color: #2563eb; }
+  .status-paused_captcha { color: #dc2626; font-weight: 600; }
+  .status-failed, .status-aborted { color: #dc2626; }
+</style>
+</head>
+<body>
+  <h1>Medicine Catalog — Data Check</h1>
+  <p class="hint">Local dashboard over the canonical MedEx dataset. Read-only, testing purposes only.</p>
+
+  <h2>Overview</h2>
+  <div id="cards" class="cards"><p class="muted">Loading...</p></div>
+
+  <h2>Duplicate check</h2>
+  <div id="duplicates"></div>
+
+  <h2>Recent crawl runs</h2>
+  <table id="runs-table">
+    <thead>
+      <tr><th>#</th><th>Type</th><th>Status</th><th>Pages</th><th>Discovered</th><th>Created</th><th>Updated</th><th>Failed</th><th>Started</th></tr>
+    </thead>
+    <tbody id="runs-body"></tbody>
+  </table>
+
+  <h2>Search / filter</h2>
+  <form id="search-form">
+    <input type="text" id="name" placeholder="Brand name (e.g. Napa)" />
+    <input type="text" id="generic" placeholder="Generic (e.g. Paracetamol)" />
+    <input type="text" id="group" placeholder="Drug class / group" />
+    <input type="text" id="manufacturer" placeholder="Manufacturer" />
+    <button type="submit">Search</button>
+    <button type="button" class="secondary" id="refresh-btn">Refresh overview</button>
+  </form>
+
+  <div id="search-status"></div>
+
+  <table id="results" hidden>
+    <thead>
+      <tr>
+        <th>Brand</th>
+        <th>Strength</th>
+        <th>Form</th>
+        <th>Generic(s)</th>
+        <th>Manufacturer</th>
+        <th>Unit Price</th>
+        <th>Pack Size</th>
+      </tr>
+    </thead>
+    <tbody id="results-body"></tbody>
+  </table>
+
+  <script>
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str == null ? '' : String(str);
+      return div.innerHTML;
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return '<span class="muted">-</span>';
+      return new Date(iso).toLocaleString();
+    }
+
+    async function loadOverview() {
+      const cardsEl = document.getElementById('cards');
+      const dupEl = document.getElementById('duplicates');
+      const runsBody = document.getElementById('runs-body');
+
+      cardsEl.innerHTML = '<p class="muted">Loading...</p>';
+      try {
+        const res = await fetch('/api/stats');
+        if (!res.ok) throw new Error('Request failed: ' + res.status);
+        const s = await res.json();
+
+        const pct = s.totalBrands ? Math.round((s.brandsWithDetail / s.totalBrands) * 100) : 0;
+
+        cardsEl.innerHTML = `
+          <div class="card"><div class="value">${s.totalBrands.toLocaleString()}</div><div class="label">Total brands</div></div>
+          <div class="card"><div class="value">${s.activeBrands.toLocaleString()}</div><div class="label">Active brands</div></div>
+          <div class="card"><div class="value">${s.inactiveBrands.toLocaleString()}</div><div class="label">Inactive / delisted</div></div>
+          <div class="card"><div class="value">${s.brandsWithDetail.toLocaleString()} (${pct}%)</div><div class="label">Fully detail-fetched</div></div>
+          <div class="card"><div class="value">${s.brandsStubOnly.toLocaleString()}</div><div class="label">Stub only (pending detail fetch)</div></div>
+          <div class="card"><div class="value">${s.totalManufacturers.toLocaleString()}</div><div class="label">Manufacturers</div></div>
+          <div class="card"><div class="value">${s.totalGenerics.toLocaleString()}</div><div class="label">Generics</div></div>
+          <div class="card"><div class="value">${s.totalDrugClasses.toLocaleString()}</div><div class="label">Drug classes</div></div>
+          <div class="card ${s.parseFailures > 0 ? 'warn' : 'ok'}"><div class="value">${s.parseFailures.toLocaleString()}</div><div class="label">Parse failures</div></div>
+          <div class="card ${s.duplicateSourceIdGroups > 0 ? 'warn' : 'ok'}"><div class="value">${s.duplicateSourceIdGroups}</div><div class="label">Duplicate source_id groups</div></div>
+        `;
+
+        const scopeNote = `<p class="hint">Checked among ${s.brandsWithDetail.toLocaleString()} detail-fetched brand(s) only — stub rows (${s.brandsStubOnly.toLocaleString()} pending) can't be meaningfully compared yet since their strength/form fields are still null.</p>`;
+
+        if (s.duplicateContentGroups.length === 0) {
+          dupEl.innerHTML = scopeNote + '<p class="muted">No content-level duplicates found (same name + manufacturer + strength + form under different MedEx IDs).</p>';
+        } else {
+          let html = '<table><thead><tr><th>Name</th><th>Manufacturer</th><th>Strength</th><th>Form</th><th>Count</th></tr></thead><tbody>';
+          for (const d of s.duplicateContentGroups) {
+            html += `<tr><td>${escapeHtml(d.name)}</td><td>${escapeHtml(d.manufacturer)}</td><td>${escapeHtml(d.strengthText)}</td><td>${escapeHtml(d.dosageForm)}</td><td>${d.count}</td></tr>`;
+          }
+          html += '</tbody></table>';
+          dupEl.innerHTML = `${scopeNote}<p>${s.duplicateContentGroups.length} possible duplicate group(s) — same name/manufacturer/strength/form registered under different MedEx IDs (this can be legitimate, e.g. re-registered products; worth a manual look):</p>${html}`;
+        }
+
+        runsBody.innerHTML = s.recentRuns.map((r) => `
+          <tr>
+            <td>#${r.id}</td>
+            <td>${escapeHtml(r.runType)}</td>
+            <td class="status-${r.status}">${escapeHtml(r.status)}</td>
+            <td>${r.pagesFetched}</td>
+            <td>${r.brandsDiscovered}</td>
+            <td>${r.brandsCreated}</td>
+            <td>${r.brandsUpdated}</td>
+            <td>${r.brandsFailed}</td>
+            <td>${fmtDate(r.startedAt)}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        cardsEl.innerHTML = '<p class="muted">Error loading overview: ' + escapeHtml(err.message) + '</p>';
+      }
+    }
+
+    async function search() {
+      const statusEl = document.getElementById('search-status');
+      const table = document.getElementById('results');
+      const tbody = document.getElementById('results-body');
+
+      const params = new URLSearchParams();
+      for (const field of ['name', 'generic', 'group', 'manufacturer']) {
+        const value = document.getElementById(field).value.trim();
+        if (value) params.set(field, value);
+      }
+
+      statusEl.textContent = 'Searching...';
+      table.hidden = true;
+      tbody.innerHTML = '';
+
+      try {
+        const res = await fetch('/api/medicines?' + params.toString());
+        if (!res.ok) throw new Error('Request failed: ' + res.status);
+        const data = await res.json();
+
+        if (data.results.length === 0) {
+          statusEl.textContent = 'No results.';
+          return;
+        }
+
+        for (const item of data.results) {
+          const tr = document.createElement('tr');
+          const genericsText = item.generics.length
+            ? item.generics.map((g) => escapeHtml(g.name)).join(', ')
+            : '<span class="muted">-</span>';
+          const nameCell = item.sourceUrl
+            ? `<a href="${item.sourceUrl}" target="_blank" rel="noopener">${escapeHtml(item.name)}</a>`
+            : escapeHtml(item.name);
+
+          tr.innerHTML = `
+            <td>${nameCell}</td>
+            <td>${item.strength ? escapeHtml(item.strength) : '<span class="muted">-</span>'}</td>
+            <td>${item.dosageForm ? escapeHtml(item.dosageForm) : '<span class="muted">-</span>'}</td>
+            <td>${genericsText}</td>
+            <td>${item.manufacturer ? escapeHtml(item.manufacturer) : '<span class="muted">-</span>'}</td>
+            <td class="price">${item.unitPrice != null ? '৳ ' + item.unitPrice.toFixed(2) : '<span class="muted">-</span>'}</td>
+            <td>${item.packSize ? escapeHtml(item.packSize) : '<span class="muted">-</span>'}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+
+        statusEl.textContent = `${data.count} result(s)${data.count === 200 ? ' (capped at 200)' : ''}`;
+        table.hidden = false;
+      } catch (err) {
+        statusEl.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    document.getElementById('search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      search();
+    });
+    document.getElementById('refresh-btn').addEventListener('click', loadOverview);
+
+    loadOverview();
+    search();
+  </script>
+</body>
+</html>

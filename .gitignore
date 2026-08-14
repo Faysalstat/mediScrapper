@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+data/browser-profile/
+data/snapshots/
+data/seed/
+data/manual-imports/*.html
+data/manual-imports/*.htm
+data/manual-imports/processed/
+logs/
+*.log

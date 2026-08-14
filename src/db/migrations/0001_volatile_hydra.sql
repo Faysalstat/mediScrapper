@@ -1,0 +1,2 @@
+ALTER TABLE `crawl_run` MODIFY COLUMN `run_type` enum('listing_discovery','detail_refresh_rolling','detail_refresh_manual','generic_refresh','seed_import','spot_check') NOT NULL;--> statement-breakpoint
+ALTER TABLE `brand` ADD `manufacturer_name` varchar(255);
